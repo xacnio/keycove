@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-// Service worker: relays the popup, the pairing window and page scripts to the Keycove app.
+// Service worker: relays the popup, the pairing window, the menu under a field and page scripts to the Keycove app.
 // Secrets only pass through; only the pairing token and popup settings are kept on disk.
 
 const HOST = "com.keycove.host";
@@ -362,6 +362,178 @@ function generateRules(rules) {
   };
 }
 
+async function loginsFor(url, wide = false) {
+  if (!isWeb(url)) return { items: [], url: "" };
+  const reply = await call({ type: "list", url, ...(wide ? { wide: true } : {}) });
+  if (reply.type !== "logins") return { error: reply.code, message: reply.message };
+  refreshIcons(url, reply.items);
+  return { items: reply.items, url };
+}
+
+async function codesFor(url) {
+  if (!isWeb(url)) return { items: [], url: "" };
+  const reply = await call({ type: "code_list", url });
+  if (reply.type !== "logins") return { error: reply.code, message: reply.message };
+  return { items: reply.items, url };
+}
+
+async function codeOf(url, item, wide = false) {
+  const reply = await call({ type: "totp", url, item, ...(wide ? { wide: true } : {}) });
+  return reply.type === "code" ? { code: reply.code, remaining: reply.remaining } : { error: reply.code, message: reply.message };
+}
+
+async function newPassword(rules) {
+  const reply = await call({ type: "generate", ...(rules ? { rules } : {}) });
+  return reply.type === "generated"
+    ? { password: reply.password, bits: reply.bits }
+    : { error: reply.code, message: reply.message };
+}
+
+// The menu under a field: an extension page (menu.html) in a frame the page script places. Each has a port here
+// and never talks to the other. The page script only shows, hides and fills; what is listed, and which login is
+// chosen, stays between the frame and this worker.
+
+const menus = new Map();
+const CLICK_ANSWER_MS = 1000;
+const SHORTCUT_MS = 3000;
+let shortcutUsed = { tabId: -1, at: 0 };
+
+const FIELD_KINDS = ["login", "new-password", "otp"];
+
+/** The page script's end. Its address is the frame's own, as the browser states it. */
+function openMenu(port) {
+  const { url, origin, tab } = port.sender;
+  if (!isWeb(url) || origin !== originOf(url)) return port.disconnect();
+  let ticket = "";
+  port.onMessage.addListener((message) => {
+    if (message.op === "clicked") return menus.get(ticket)?.clicks.get(message.id)?.(message.ok === true);
+    if (message.op !== "open" || ticket) return;
+    if (!/^[0-9a-f]{32}$/.test(message.ticket) || menus.has(message.ticket) || !FIELD_KINDS.includes(message.kind)) {
+      return port.disconnect();
+    }
+    ticket = message.ticket;
+    menus.set(ticket, {
+      open: true,
+      page: port,
+      frame: null,
+      tabId: tab.id,
+      url,
+      kind: message.kind,
+      password: message.password === true,
+      asked: shortcutUsed.tabId === tab.id && Date.now() - shortcutUsed.at < SHORTCUT_MS,
+      clicks: new Map(),
+      generated: "",
+    });
+    port.postMessage({ op: "ready" });
+  });
+  port.onDisconnect.addListener(() => {
+    const menu = menus.get(ticket);
+    if (!menu) return;
+    menu.open = false;
+    menus.delete(ticket);
+    menu.frame?.disconnect();
+  });
+}
+
+/** The frame's end. Any site can put menu.html in a frame; only the one with a page script's ticket gets answers. */
+function joinMenu(port) {
+  let menu = null;
+  port.onMessage.addListener((message) => {
+    if (!menu) {
+      menu = message.op === "hello" ? menus.get(message.ticket) : null;
+      if (!menu || menu.frame || menu.tabId !== port.sender.tab.id) {
+        menu = null;
+        return port.disconnect();
+      }
+      menu.frame = port;
+      const site = new URL(menu.url).hostname.replace(/^www\./, "");
+      return port.postMessage({ op: "init", kind: menu.kind, password: menu.password, asked: menu.asked, site });
+    }
+    if (message.op === "show") return menu.page.postMessage({ op: "show", height: message.height });
+    if (message.op === "hide") return menu.page.postMessage({ op: "hide", busy: message.busy === true });
+    if (message.op === "close") return menu.page.postMessage({ op: "close", focus: message.focus === true });
+    fromMenu(menu, message)
+      .catch((error) => ({ error: "failed", message: String(error) }))
+      .then((reply) => {
+        // Closed while Keycove was answering.
+        if (menu.open) port.postMessage({ id: message.id, reply });
+      });
+  });
+  port.onDisconnect.addListener(() => {
+    if (menu?.open) menu.page.postMessage({ op: "close" });
+  });
+}
+
+const refused = (reply) => ({ message: reply.message || chrome.i18n.getMessage("genericError") });
+
+async function fromMenu(menu, message) {
+  switch (message.op) {
+    case "state":
+      return state();
+    case "launch":
+      // Keycove starts in the background, locked.
+      return call({ type: "launch" });
+    case "unlock":
+      return call({ type: "unlock" });
+    case "pair": {
+      // Only where there is no code to compare. Keycove asks in its own window either way.
+      const { knownBrowser, paired } = await state();
+      return knownBrowser && !paired ? pair("") : { error: "denied" };
+    }
+    case "shortcut":
+      // Firefox keeps `commands` from a frame in a site.
+      return { shortcut: (await chrome.commands.getAll()).find((command) => command.name === "fill")?.shortcut || "" };
+    case "list":
+      return menu.kind === "otp" ? codesFor(menu.url) : loginsFor(menu.url);
+    case "choose": {
+      if (!(await stoodStill(menu))) return {};
+      menu.page.postMessage({ op: "hide" });
+      const item = String(message.item);
+      if (menu.kind === "otp") {
+        const reply = await codeOf(menu.url, item);
+        if (!reply.code) return refused(reply);
+        menu.page.postMessage({ op: "fill", code: reply.code });
+        return {};
+      }
+      const icon = await siteIcon(menu.url);
+      const reply = await call({ type: "fill", url: menu.url, item, ...(icon ? { icon } : {}) });
+      if (reply.type !== "credentials") return refused(reply);
+      menu.page.postMessage({ op: "fill", username: reply.username, password: reply.password, totp: reply.totp });
+      return {};
+    }
+    case "generate": {
+      const reply = await newPassword();
+      menu.generated = reply.password || "";
+      return reply;
+    }
+    case "use":
+      if (menu.generated && (await stoodStill(menu))) menu.page.postMessage({ op: "newPassword", password: menu.generated });
+      return {};
+    default:
+      return { error: "bad_request" };
+  }
+}
+
+/** The frame can't tell that the page moved it under the pointer: the page script says whether it stood still. */
+function stoodStill(menu) {
+  const id = crypto.randomUUID();
+  return new Promise((resolve) => {
+    menu.clicks.set(id, resolve);
+    setTimeout(resolve, CLICK_ANSWER_MS, false);
+    menu.page.postMessage({ op: "clicked", id });
+  }).finally(() => menu.clicks.delete(id));
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.sender?.id !== chrome.runtime.id || port.sender.tab?.id == null) return port.disconnect();
+  if (port.name === "field") openMenu(port);
+  else if (port.name === "menu" && !isWeb(port.sender.url)) joinMenu(port);
+  else port.disconnect();
+});
+
+/** All a page script may ask for. The rest is for the popup and the pairing window. */
+const PAGE_OPS = ["worthShowing", "collect", "autofill", "captured", "username", "totpSetup", "backupCodes"];
+
 async function handle(message, sender) {
   // Pages get answers for their own frame's address, never a claimed one. Extension pages also
   // arrive with a tab, so they are told apart by address.
@@ -369,103 +541,59 @@ async function handle(message, sender) {
   const frameUrl = sender.url;
   // A sandboxed document keeps the site's address but is not the site: its origin is opaque ("null").
   if (fromPage && (!isWeb(frameUrl) || sender.origin !== originOf(frameUrl))) return { error: "denied" };
+  if (fromPage !== PAGE_OPS.includes(message.op)) return { error: "denied" };
   switch (message.op) {
     case "state":
       return state();
     case "pair":
-      if (fromPage) {
-        // From the page's menu: only where there is no code to compare. Keycove asks in its own window either way.
-        const { knownBrowser, paired } = await state();
-        return knownBrowser && !paired ? pair("") : { error: "denied" };
-      }
       return pair(String(message.code || ""));
     case "unlock":
       return call({ type: "unlock" });
     case "launch":
-      // From a page only its menu asks, on a click there; Keycove starts in the background, locked.
-      if (fromPage) return call({ type: "launch" });
       return call({ type: "launch", ...(message.show === true ? { show: true } : {}) });
     case "unlockPassword": {
-      // Popup only: pages never see or send the master password.
-      if (fromPage) return { error: "denied" };
       const password = typeof message.password === "string" ? message.password : "";
       if (!password || password.length > 1024) return { error: "bad_request", message: chrome.i18n.getMessage("enterPassword") };
       const reply = await call({ type: "unlock_password", password });
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
     case "unlockHello": {
-      if (fromPage) return { error: "denied" };
       const reply = await call({ type: "unlock_hello" });
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
     case "download":
-      if (fromPage) return { error: "denied" };
       await chrome.tabs.create({ url: DOWNLOAD_URL });
       return { ok: true };
-    case "list": {
-      const url = fromPage ? frameUrl : (await activeTab())?.url;
-      if (!isWeb(url)) return { items: [], url: "" };
-      // Only the popup may ask for the site's other logins.
-      const wide = !fromPage && message.wide === true;
-      const reply = await call({ type: "list", url, ...(wide ? { wide: true } : {}) });
-      if (reply.type !== "logins") return { error: reply.code, message: reply.message };
-      refreshIcons(url, reply.items);
-      return { items: reply.items, url };
-    }
-    case "codeList": {
-      const url = fromPage ? frameUrl : (await activeTab())?.url;
-      if (!isWeb(url)) return { items: [], url: "" };
-      const reply = await call({ type: "code_list", url });
-      if (reply.type !== "logins") return { error: reply.code, message: reply.message };
-      return { items: reply.items, url };
+    case "list":
+      return loginsFor((await activeTab())?.url, message.wide === true);
+    case "worthShowing": {
+      const reply = message.kind === "otp" ? await codesFor(frameUrl) : await loginsFor(frameUrl);
+      // Closed, locked or not connected yet: a click on the button sees to it.
+      return { show: reply.items ? reply.items.length > 0 : ["locked", "not_running", "not_paired"].includes(reply.error) };
     }
     case "fill": {
-      if (fromPage) {
-        const icon = await siteIcon(frameUrl);
-        const reply = await call({ type: "fill", url: frameUrl, item: String(message.item), ...(icon ? { icon } : {}) });
-        if (reply.type !== "credentials") return { error: reply.code, message: reply.message };
-        return { username: reply.username, password: reply.password, totp: reply.totp };
-      }
       const tab = await activeTab();
       if (!tab || !isWeb(tab.url)) return { error: "no_page" };
       return fillTab(tab.id, tab.url, String(message.item), message.wide === true);
     }
     case "collect":
-      if (!fromPage) return { error: "denied" };
       return collect(String(message.ticket || ""), sender);
-    case "shortcut": {
-      const commands = await chrome.commands.getAll();
-      return { shortcut: commands.find((command) => command.name === "fill")?.shortcut || "" };
-    }
     case "autofill": {
       // Top page or a same-origin frame only: a cross-site frame is never filled unasked.
-      if (!fromPage || !isWeb(frameUrl)) return { error: "denied" };
       if (sender.frameId !== 0 && originOf(frameUrl) !== originOf(sender.tab?.url)) return { error: "denied" };
       const reply = await call({ type: "auto_fill", url: frameUrl });
       if (reply.type !== "credentials") return { error: reply.code, message: reply.message };
       return { username: reply.username, password: reply.password };
     }
-    case "totp": {
-      const url = fromPage ? frameUrl : (await activeTab())?.url;
-      const wide = !fromPage && message.wide === true;
-      const reply = await call({ type: "totp", url, item: String(message.item), ...(wide ? { wide: true } : {}) });
-      return reply.type === "code" ? { code: reply.code, remaining: reply.remaining } : { error: reply.code, message: reply.message };
-    }
+    case "totp":
+      return codeOf((await activeTab())?.url, String(message.item), message.wide === true);
     case "copy": {
-      // A page must not fill the clipboard through Keycove.
-      if (fromPage) return { error: "denied" };
       const reply = await call({ type: "copy", text: String(message.text || "") });
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
-    case "generate": {
-      const rules = message.rules && typeof message.rules === "object" ? generateRules(message.rules) : undefined;
-      const reply = await call({ type: "generate", ...(rules ? { rules } : {}) });
-      return reply.type === "generated"
-        ? { password: reply.password, bits: reply.bits }
-        : { error: reply.code, message: reply.message };
-    }
+    case "generate":
+      return newPassword(message.rules && typeof message.rules === "object" ? generateRules(message.rules) : undefined);
     case "add": {
-      if (fromPage) return { error: "denied" };
       const tab = await activeTab();
       if (!tab || !isWeb(tab.url)) return { error: "no_page" };
       const icon = await siteIcon(tab.url);
@@ -473,7 +601,6 @@ async function handle(message, sender) {
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
     case "captured": {
-      if (!fromPage) return { error: "denied" };
       // The address noted while typing counts only if it is on the frame's own site.
       const noted = String(message.url || "");
       const page = (await sameSite(noted, frameUrl)) ? noted : frameUrl;
@@ -486,7 +613,7 @@ async function handle(message, sender) {
       return { ok: true };
     }
     case "username": {
-      if (!fromPage || sender.tab?.id == null || !isWeb(frameUrl)) return { error: "denied" };
+      if (sender.tab?.id == null) return { error: "denied" };
       const username = String(message.username || "").trim();
       if (!username || username.length > 256) return { error: "bad_request" };
       await rememberUsername(sender.tab.id, frameUrl, username);
@@ -494,17 +621,16 @@ async function handle(message, sender) {
     }
     case "totpSetup":
       // Top page only: a cross-site frame is not the site being set up.
-      if (!fromPage || sender.frameId !== 0 || !isWeb(frameUrl)) return { error: "denied" };
+      if (sender.frameId !== 0) return { error: "denied" };
       return offerSetup(message, frameUrl);
     case "backupCodes": {
-      if (!fromPage || sender.frameId !== 0 || !isWeb(frameUrl)) return { error: "denied" };
+      if (sender.frameId !== 0) return { error: "denied" };
       const codes = String(message.codes || "");
       if (!codes || codes.length > 4096) return { error: "bad_request" };
       const reply = await call({ type: "backup_codes", url: frameUrl, codes });
       return reply.type === "ok" ? { ok: true } : { error: reply.code, message: reply.message };
     }
     case "unpair":
-      if (fromPage) return { error: "denied" };
       await chrome.storage.local.remove("token");
       return { ok: true };
     default:
@@ -551,6 +677,7 @@ chrome.commands.onCommand.addListener(async (command) => {
   if (reply.items.length === 1) {
     fillTab(tab.id, tab.url, reply.items[0].id);
   } else {
+    shortcutUsed = { tabId: tab.id, at: Date.now() };
     chrome.tabs.sendMessage(tab.id, { op: "openMenu" }).catch(() => {});
   }
 });

@@ -5,8 +5,8 @@
 
 Same source as the Chrome build (`extension/`); only the manifest differs: an event page instead
 of a service worker, the Gecko ID from `extension/gecko-id.txt` (the desktop app's native host
-names it too), and no Chrome-only fields (`key`, `minimum_chrome_version`, the `favicon`
-permission). `--unpacked` also writes the tree to `target/dist/keycove-firefox/` for
+names it too), and no Chrome-only fields (`key`, `minimum_chrome_version`, `use_dynamic_url`,
+the `favicon` permission). `--unpacked` also writes the tree to `target/dist/keycove-firefox/` for
 about:debugging > This Firefox > Load Temporary Add-on.
 """
 
@@ -34,6 +34,9 @@ def firefox_manifest() -> dict:
     for field in ("key", "minimum_chrome_version"):
         manifest.pop(field, None)
     manifest["permissions"] = [p for p in manifest["permissions"] if p != "favicon"]
+    # Firefox's own addresses for extension files already are random.
+    for entry in manifest["web_accessible_resources"]:
+        entry.pop("use_dynamic_url", None)
     background = manifest.pop("background")
     manifest["background"] = {"scripts": [background["service_worker"]], "type": background.get("type", "classic")}
     manifest["browser_specific_settings"] = {

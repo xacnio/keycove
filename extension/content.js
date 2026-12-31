@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-// Page script: the Keycove button and menu in login and code fields, filling, and offering typed
-// logins to save. The UI lives in a closed shadow root and reacts only to trusted input.
+// Page script: the Keycove button in login and code fields, the frame of its menu, filling, and offering
+// typed logins to save. The menu is an extension page (menu.js): nothing in it is within the site's reach,
+// and this script gets only the login chosen there.
 
 (() => {
   if (!(document instanceof HTMLDocument) || !(document.documentElement instanceof HTMLElement)) return;
@@ -12,13 +13,6 @@
   const run = chrome.runtime.id + ":" + chrome.runtime.getManifest().version;
   if (window.__keycove === run) return;
   window.__keycove = run;
-
-  // Markup parsed apart from the page (DOMParser runs no scripts) and moved in; every dynamic value in it
-  // is escaped first, as with innerHTML before.
-  const setHTML = (element, html) => {
-    const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
-    element.replaceChildren(...parsed.body.childNodes);
-  };
 
   const connected = () => {
     try {
@@ -46,6 +40,7 @@
 
   function retire() {
     retired = true;
+    closeMenu();
     host?.remove();
   }
   let retired = false;
@@ -162,7 +157,8 @@
   shadow.innerHTML = `<style>
     :host { all: initial; }
     * { box-sizing: border-box; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-    .button { position: fixed; width: 22px; height: 22px; border-radius: 6px; border: 0; padding: 0; cursor: pointer;
+    /* Above the menu, whose shadow would count as covering it. */
+    .button { position: fixed; z-index: 1; width: 22px; height: 22px; border-radius: 6px; border: 0; padding: 0; cursor: pointer;
       pointer-events: auto; display: none; place-items: center; background: #6d5efc; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
     .button:hover { background: #7d70fd; }
     .button svg { width: 14px; height: 14px; }
@@ -170,44 +166,13 @@
     .button.busy svg { animation: busy 1s ease-in-out infinite alternate; }
     @keyframes busy { to { opacity: .25; } }
     @media (prefers-reduced-motion: reduce) { .button.busy svg { animation: none; opacity: .5; } }
-    .menu { position: fixed; width: 300px; max-height: 340px; overflow: auto; display: none; pointer-events: auto;
-      background: #19191d; color: #ededf0; border: 1px solid #34343e; border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(0,0,0,.5); padding: 4px; font-size: 13px; }
-    .menu::-webkit-scrollbar { width: 12px; }
-    .menu::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
-    .menu::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-    .menu::-webkit-scrollbar-corner { background: transparent; }
-    .menu::-webkit-scrollbar-thumb { min-height: 36px; border-radius: 999px; border: 4px solid transparent;
-      background: rgba(255,255,255,.14) padding-box; }
-    .menu::-webkit-scrollbar-thumb:hover { background-color: rgba(255,255,255,.26); }
-    .menu::-webkit-scrollbar-thumb:active { background-color: rgba(169,159,255,.55); }
-    .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 6px; color: #6b6b76; font-size: 11px; }
-    .head b { color: #ededf0; font-weight: 600; }
-    .row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
-    .row:hover, .row:focus { background: #212128; outline: none; }
-    .mono { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-weight: 600; font-size: 12px; flex: none; }
-    .mono.icon { background: #26262e; overflow: hidden; }
-    .mono.icon.light { background: #e4e4e7; }
-    .mono.icon canvas { width: 18px; height: 18px; object-fit: contain; }
-    .mono.icon.full canvas { width: 100%; height: 100%; object-fit: cover; }
-    .text { min-width: 0; flex: 1; }
-    .title { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sub { color: #a1a1aa; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .chip { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: #141417; color: #a99fff; border: 1px solid #24242b; }
-    .chip.clock { padding: 0; width: 22px; height: 22px; display: grid; place-items: center; flex: none; }
-    .chip.clock svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-    .empty { padding: 14px 10px; color: #a1a1aa; font-size: 12px; line-height: 1.45; }
-    .action { margin: 4px; padding: 8px 12px; border-radius: 8px; border: 0; cursor: pointer; font-weight: 600; font-size: 12.5px;
-      background: #6d5efc; color: #fff; width: calc(100% - 8px); }
-    .action:hover { background: #7d70fd; }
-    .ghost { background: #212128; color: #ededf0; border: 1px solid #34343e; }
-    .ghost:hover { background: #27272f; }
-    .gen { font-family: "Cascadia Code", Consolas, monospace; padding: 6px 10px 2px; word-break: break-all; color: #ededf0; }
+    /* Laid out, so the menu can tell its height, but not seen until it has something to show. */
+    .menu { position: fixed; width: 300px; height: 340px; visibility: hidden; pointer-events: auto; background: #19191d;
+      border: 1px solid #34343e; border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.5); color-scheme: dark; }
+    .menu.shown { visibility: visible; }
   </style>
-  <button class="button" part="button" title="Keycove"><svg viewBox="0 0 64 64"><path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="#fff"/></svg></button>
-  <div class="menu" role="listbox"></div>`;
+  <button class="button" part="button" title="Keycove"><svg viewBox="0 0 64 64"><path d="M21 10H42V20H34L24 30V40H10V21Z M43 54H22V44H30L40 34V24H54V43Z" fill="#fff"/></svg></button>`;
   const button = shadow.querySelector(".button");
-  const menu = shadow.querySelector(".menu");
   let mounted = false;
   let field = null;
   let role = null;
@@ -222,48 +187,119 @@
   function place() {
     if (!field || !field.isConnected) return hideAll();
     const rect = field.getBoundingClientRect();
-    const spot = () => [button, menu].map(({ style }) => `${style.left},${style.top},${style.bottom}`).join();
-    const before = spot();
     button.style.left = `${rect.right - 28}px`;
     button.style.top = `${rect.top + (rect.height - 22) / 2}px`;
-    const below = rect.bottom + 6;
-    const fitsBelow = below + 340 < innerHeight;
-    menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 308))}px`;
-    menu.style.top = fitsBelow ? `${below}px` : "auto";
-    menu.style.bottom = fitsBelow ? "auto" : `${innerHeight - rect.top + 6}px`;
+    if (menu) {
+      const below = rect.bottom + 6;
+      const fitsBelow = below + 340 < innerHeight;
+      menu.frame.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 308))}px`;
+      menu.frame.style.top = fitsBelow ? `${below}px` : "auto";
+      menu.frame.style.bottom = fitsBelow ? "auto" : `${innerHeight - rect.top + 6}px`;
+    }
     // A page that slides them under the pointer gets no click from it.
-    if (spot() !== before) restartSeen(button, menu);
+    for (const el of shownParts()) {
+      const now = spot(el);
+      if (now !== lastSpots.get(el)) restartSeen(el);
+      lastSpots.set(el, now);
+    }
+  }
+
+  /** Where the button and the menu really are: the page can also move the element they are in. */
+  const lastSpots = new WeakMap();
+  const shownParts = () => (menu ? [button, menu.frame] : [button]);
+  function spot(el) {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return `${left},${top},${width},${height}`;
   }
 
   /** What was seen isn't what is there now: a click counts again only after `SEEN_FOR_MS`. */
-  function restartSeen(...changed) {
+  function restartSeen(el) {
     const now = performance.now();
-    // Still visible elements give the observer nothing new to report.
-    for (const el of changed) if (visibleSince.has(el)) visibleSince.set(el, now);
-    if (changed.includes(menu)) shownAt = now;
+    // A still visible element gives the observer nothing new to report.
+    if (visibleSince.has(el)) visibleSince.set(el, now);
+    if (el !== button) shownAt = now;
   }
 
-  // One opening of the menu, with the waits for Keycove in it. The next one, another field or a click elsewhere
-  // ends it.
-  let turn = 0;
+  // The open menu: its frame, the port to the worker, the field it is for. It ends with a click elsewhere,
+  // another field, or the port.
+  let menu = null;
 
-  function endTurn() {
-    turn += 1;
-    waiting = false;
+  function closeMenu() {
+    const closing = menu;
+    menu = null;
     button.classList.remove("busy");
-    return turn;
+    if (!closing) return;
+    watcher?.unobserve(closing.frame);
+    visibleSince.delete(closing.frame);
+    closing.frame.remove();
+    closing.port.disconnect();
+    known.clear();
   }
 
-  /** Waiting for Keycove's own window, with no menu up. */
-  let waiting = false;
-
-  function fillMenu(html) {
-    if (menu.style.display !== "block") {
-      place();
-      menu.style.display = "block";
+  function openMenu() {
+    closeMenu();
+    if (!field || retired) return;
+    let port;
+    try {
+      port = chrome.runtime.connect({ name: "field" });
+    } catch {
+      return retire();
     }
-    setHTML(menu, html);
-    restartSeen(menu);
+    mount();
+    const frame = document.createElement("iframe");
+    frame.className = "menu";
+    frame.title = "Keycove";
+    // Sites that isolate themselves (COEP) take no other frame.
+    frame.credentialless = true;
+    const opened = { frame, port, field, role };
+    menu = opened;
+    port.onDisconnect.addListener(() => menu === opened && closeMenu());
+    port.onMessage.addListener((message) => menu === opened && fromWorker(message, opened));
+    // Ties the frame to this menu. The site sees neither: the frame is in the closed shadow root.
+    opened.ticket = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    port.postMessage({ op: "open", ticket: opened.ticket, kind: role, password: field.type === "password" });
+  }
+
+  function fromWorker(message, { frame, port, field: target, role: kind, ticket }) {
+    switch (message.op) {
+      case "ready":
+        frame.src = `${chrome.runtime.getURL("menu.html")}#${ticket}`;
+        shadow.appendChild(frame);
+        place();
+        watcher?.observe(frame);
+        break;
+      case "show":
+        button.classList.remove("busy");
+        frame.style.height = `${Math.min(340, Math.max(20, Number(message.height) + 2 || 20))}px`;
+        frame.classList.add("shown");
+        place();
+        restartSeen(frame);
+        break;
+      case "hide":
+        // Waiting for Keycove's own window.
+        frame.classList.remove("shown");
+        button.classList.toggle("busy", message.busy === true);
+        break;
+      case "clicked":
+        place();
+        port.postMessage({ op: "clicked", id: message.id, ok: field === target && plainlyShown(frame) });
+        break;
+      case "fill":
+        closeMenu();
+        if (kind === "otp") setValue(target, message.code);
+        else fillLogin(message, target);
+        break;
+      case "newPassword": {
+        closeMenu();
+        const fields = passwordFields(target.form || document);
+        for (const el of fields.length ? fields : [target]) setValue(el, message.password);
+        break;
+      }
+      case "close":
+        closeMenu();
+        if (message.focus) target.focus();
+        break;
+    }
   }
 
   let tracking = 0;
@@ -276,7 +312,7 @@
       if (!field || retired) return;
       const rect = field.getBoundingClientRect();
       if (!field.isConnected || (rect.width === 0 && rect.height === 0)) return hideAll();
-      const key = `${rect.left},${rect.top},${rect.width},${rect.height}`;
+      const key = [field, ...shownParts()].map(spot).join(";");
       if (key !== lastRect) {
         lastRect = key;
         place();
@@ -287,240 +323,10 @@
   }
 
   function hideAll() {
-    endTurn();
+    closeMenu();
     cancelAnimationFrame(tracking);
     button.style.display = "none";
-    menu.style.display = "none";
     field = null;
-  }
-
-  const escape = (text) =>
-    String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
-  // Same as popup.js `hueOf` and `keycove_core::tint::hue_of` (64-bit FNV-1a over the lowercased
-  // UTF-8 title, then `hash ^= hash >> 29`). Keep the copies in sync.
-  const HUES = [0.62, 0.07, 0.36, 0.95, 0.13, 0.53, 0.78, 0.0, 0.45, 0.7, 0.27, 0.87];
-  function hue(title) {
-    let hash = 0xcbf29ce484222325n;
-    for (const byte of new TextEncoder().encode(String(title).toLowerCase())) {
-      hash ^= BigInt(byte);
-      hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
-    }
-    hash ^= hash >> 29n;
-    return HUES[Number(hash % BigInt(HUES.length))] * 360;
-  }
-
-  // As popup.js `initialOf` and `keycove_core::listing::initial`: first letter or digit, uppercased
-  // without locale rules; "•" if none.
-  function initialOf(title) {
-    const first = [...String(title ?? "")].find((c) => /[\p{Alphabetic}\p{N}]/u.test(c));
-    return first ? [...first.toUpperCase()][0] : "•";
-  }
-
-  // White letter on `keycove_core::tint::tile_color`, as in the popup.
-  function row(item, extra = "") {
-    const initial = escape(initialOf(item.title));
-    return `<div class="row" tabindex="0" data-id="${escape(item.id)}">
-      <div class="mono" style="background: hsl(${hue(item.title || "")} 70% 52%); color: #fff">${initial}</div>
-      <div class="text"><div class="title">${escape(item.title)}</div><div class="sub">${escape(item.username)}</div></div>${extra}</div>`;
-  }
-
-  /** Site icons by their base64, decoded. Drawn on a canvas: the page's CSP may refuse an `<img>`. */
-  async function decodeIcons(items) {
-    const icons = new Map();
-    await Promise.all(
-      [...new Set(items.map((item) => item.icon))].map(async (icon) => {
-        try {
-          if (typeof icon !== "string" || !icon) return;
-          const bytes = Uint8Array.from(atob(icon), (c) => c.charCodeAt(0));
-          icons.set(icon, await createImageBitmap(new Blob([bytes], { type: "image/png" })));
-        } catch {
-          // The letter stays.
-        }
-      }),
-    );
-    return icons;
-  }
-
-  /** Puts each login's site icon in place of its letter, as in the popup. */
-  function showIcons(items, icons) {
-    const tiles = menu.querySelectorAll(".row > .mono");
-    items.forEach((item, index) => {
-      const picture = icons.get(item.icon);
-      const tile = tiles[index];
-      if (!picture || !tile) return;
-      const canvas = document.createElement("canvas");
-      const scale = Math.min(1, 64 / Math.max(picture.width, picture.height));
-      canvas.width = Math.max(1, Math.round(picture.width * scale));
-      canvas.height = Math.max(1, Math.round(picture.height * scale));
-      canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
-      tile.removeAttribute("style");
-      tile.classList.add("icon");
-      if (item.icon_style === "light" || item.icon_style === "full") tile.classList.add(item.icon_style);
-      tile.replaceChildren(canvas);
-    });
-  }
-
-  const note = (text) => fillMenu(`<div class="empty">${escape(text)}</div>`);
-
-  const SLOW_MS = 400;
-
-  async function openMenu(asked = false) {
-    if (!field) return;
-    const mine = endTurn();
-    askedAt = asked ? performance.now() : -Infinity;
-    mount();
-    // Not shown at once: a locked or closed Keycove opens its own window instead of the menu.
-    const slow = setTimeout(() => {
-      if (turn === mine && field) note(chrome.i18n.getMessage("asking"));
-    }, SLOW_MS);
-    const status = await send({ op: "state" });
-    clearTimeout(slow);
-    if (status.error === "orphaned" || turn !== mine || !field) return;
-    if (status.error === "no_host") {
-      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("installApp"))}</div>`);
-      return;
-    }
-    if (status.error === "timeout") {
-      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("appBusy"))}</div>`);
-      return;
-    }
-    if (status.error === "not_running") return startApp();
-    if (status.error) {
-      fillMenu(`<div class="empty">${escape(chrome.i18n.getMessage("connectionError", status.message || status.error))}</div>`);
-      return;
-    }
-    if (!status.paired && status.knownBrowser && status.state !== "setup") return connectHere();
-    if (!status.paired) {
-      fillMenu(`<div class="empty">${chrome.i18n.getMessage("connectHint", "<b>" + escape(chrome.i18n.getMessage("connect")) + "</b>")}</div>`);
-      return;
-    }
-    if (status.state !== "unlocked") {
-      return askUnlock();
-    }
-    const list = await send({ op: role === "otp" ? "codeList" : "list" });
-    if (turn !== mine) return;
-    if (list.error) {
-      fillMenu(`<div class="empty">${escape(list.message || chrome.i18n.getMessage("genericError"))}</div>`);
-      return;
-    }
-    const items = list.items;
-    const icons = await decodeIcons(items);
-    if (turn !== mine || !field) return;
-    let html = `<div class="head"><b>Keycove</b> · ${escape(location.hostname.replace(/^www\./, ""))}</div>`;
-    if (items.length) {
-      html += items.map((item) => row(item, role === "otp" ? `<span class="chip">${escape(chrome.i18n.getMessage("code"))}</span>` : item.has_totp ? `<span class="chip clock" title="${escape(chrome.i18n.getMessage("hasCode"))}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>` : "")).join("");
-    } else {
-      html += `<div class="empty">${role === "otp" ? chrome.i18n.getMessage("noAuthenticator") : chrome.i18n.getMessage("noLogins")}</div>`;
-    }
-    if (role === "new-password" || (role === "login" && field.type === "password" && !items.length)) {
-      html += `<button class="action ghost" data-act="generate">${escape(chrome.i18n.getMessage("generateStrong"))}</button>`;
-    }
-    if (items.length && !mayFill()) html += `<div class="empty">${escape(await howToFill())}</div>`;
-    fillMenu(html);
-    showIcons(items, icons);
-  }
-
-  const POLL_MS = 700;
-  const START_WAIT_MS = 20_000;
-  const UNLOCK_WAIT_MS = 3 * 60_000;
-
-  /** Closes the menu and opens it again once Keycove's state is `ready`. False when it took too long. */
-  async function reopenWhen(ready, limit) {
-    const mine = turn;
-    const until = performance.now() + limit;
-    const over = () => retired || turn !== mine || !field;
-    while (performance.now() < until) {
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-      if (over()) return true;
-      const status = await send({ op: "state" });
-      if (over()) return true;
-      if (!ready(status)) continue;
-      known.list.reply = known.codeList.reply = null;
-      openMenu(performance.now() - askedAt < ASKED_FOR_MS);
-      return true;
-    }
-    endTurn();
-    return false;
-  }
-
-  /** Starts a closed Keycove, then goes on as if it had been open. */
-  async function startApp() {
-    menu.style.display = "none";
-    waiting = true;
-    button.classList.add("busy");
-    const mine = turn;
-    const launched = await send({ op: "launch" });
-    if (turn !== mine) return;
-    if (!launched.error && launched.type !== "error" && (await reopenWhen((status) => !status.error, START_WAIT_MS))) return;
-    endTurn();
-    if (field) note(chrome.i18n.getMessage("startApp"));
-  }
-
-  /** Keycove asks for the approval in its own window, and for the master password first if locked. */
-  async function connectHere() {
-    menu.style.display = "none";
-    waiting = true;
-    const mine = turn;
-    const reply = await send({ op: "pair" });
-    if (turn !== mine || !field) return;
-    known.list.reply = known.codeList.reply = null;
-    if (reply.ok) return openMenu(performance.now() - askedAt < ASKED_FOR_MS);
-    endTurn();
-    note(reply.message || chrome.i18n.getMessage("connectFailed"));
-  }
-
-  /**
-   * Keycove asks for the master password in a window of its own, never here: a site can read the keys pressed in
-   * its page, and take the focus from a frame in it halfway through a password. The logins show once it is open.
-   */
-  async function askUnlock() {
-    menu.style.display = "none";
-    waiting = true;
-    const mine = turn;
-    const reply = await send({ op: "unlock" });
-    if (turn !== mine) return;
-    if (reply.error || reply.type === "error") {
-      endTurn();
-      return note(reply.message || chrome.i18n.getMessage("genericError"));
-    }
-    await reopenWhen((status) => status.state === "unlocked", UNLOCK_WAIT_MS);
-  }
-
-  async function choose(id) {
-    const target = field;
-    const kind = role;
-    menu.style.display = "none";
-    if (kind === "otp") {
-      const reply = await send({ op: "totp", item: id });
-      if (reply.code) setValue(target, reply.code);
-      else refused(reply, target);
-      return;
-    }
-    const reply = await send({ op: "fill", item: id });
-    if (reply.error) return refused(reply, target);
-    fillLogin(reply, target);
-  }
-
-  /** Says why nothing was filled, such as a code whose site Keycove first asks about in its own window. */
-  function refused(reply, target) {
-    if (!reply.message || field !== target) return;
-    note(reply.message);
-    menu.style.display = "block";
-  }
-
-  async function generate() {
-    const reply = await send({ op: "generate" });
-    if (!reply.password) return;
-    const target = field;
-    fillMenu(`<div class="head"><b>${escape(chrome.i18n.getMessage("newPassword"))}</b></div><div class="gen">${escape(reply.password)}</div>
-      <button class="action" data-act="use">${escape(chrome.i18n.getMessage("usePassword"))}</button>`);
-    menu.querySelector("[data-act=use]").addEventListener("click", (event) => {
-      if (!event.isTrusted || !plainlyShown(menu)) return;
-      const fields = passwordFields(target.form || document);
-      for (const el of fields.length ? fields : [target]) setValue(el, reply.password);
-      menu.style.display = "none";
-    });
   }
 
   // Clickjacking guard: a page can hide the button and menu or cover them while clicks pass through.
@@ -543,23 +349,11 @@
         )
       : null;
   watcher?.observe(button);
-  watcher?.observe(menu);
-
-  // Firefox has no such observer, and nothing else tells whether the page covers the menu. There a click
-  // fills only after the keyboard shortcut opened the menu, which no page can press.
-  const ASKED_FOR_MS = 60_000;
-  let askedAt = -Infinity;
   let shownAt = 0;
-  const mayFill = () => Boolean(watcher) || performance.now() - askedAt < ASKED_FOR_MS;
-
-  async function howToFill() {
-    const { shortcut } = await send({ op: "shortcut" });
-    return shortcut ? chrome.i18n.getMessage("fillWithShortcut", shortcut) : chrome.i18n.getMessage("fillFromToolbar");
-  }
 
   function plainlyShown(el) {
     if (!watcher) {
-      if (el === menu && performance.now() - shownAt < SEEN_FOR_MS) return false;
+      if (el !== button && performance.now() - shownAt < SEEN_FOR_MS) return false;
       return [host, document.documentElement].every((shown) => {
         const style = getComputedStyle(shown);
         return (
@@ -575,49 +369,26 @@
 
   button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("click", (event) => {
-    if (!event.isTrusted || !plainlyShown(button)) return;
-    if (menu.style.display === "block") {
-      endTurn();
-      menu.style.display = "none";
-    } else openMenu();
-  });
-  menu.addEventListener("mousedown", (event) => event.preventDefault());
-  menu.addEventListener("click", (event) => {
-    if (!event.isTrusted || !plainlyShown(menu)) return;
-    const action = event.target.closest("[data-act]")?.dataset.act;
-    if (action === "generate") return generate();
-    const id = event.target.closest(".row")?.dataset.id;
-    if (id && mayFill()) choose(id);
-  });
-  menu.addEventListener("keydown", (event) => {
     if (!event.isTrusted) return;
-    if (event.key === "Enter" && event.target.dataset?.id && plainlyShown(menu) && mayFill()) choose(event.target.dataset.id);
-    if (event.key === "Escape") {
-      menu.style.display = "none";
-      field?.focus();
-    }
+    if (menu) closeMenu();
+    else if (plainlyShown(button)) openMenu();
   });
 
-  const known = { list: { at: 0, reply: null }, codeList: { at: 0, reply: null } };
+  /** Whether the button is worth showing in a kind of field, asked at most every few seconds. */
+  const known = new Map();
 
-  function whatIsKnown(kind) {
-    const op = kind === "otp" ? "codeList" : "list";
-    const cached = known[op];
-    if (!cached.reply || Date.now() - cached.at > 5000) {
-      known[op] = { at: Date.now(), reply: send({ op }) };
-    }
-    return known[op].reply;
+  function worthShowing(kind) {
+    const asked = kind === "otp" ? "otp" : "login";
+    const cached = known.get(asked);
+    if (cached && Date.now() - cached.at < 5000) return cached.show;
+    const show = send({ op: "worthShowing", kind: asked }).then((reply) => reply.show === true);
+    known.set(asked, { at: Date.now(), show });
+    return show;
   }
 
   function roomy(el) {
     const rect = el.getBoundingClientRect();
     return rect.width >= 110 && rect.height >= 26 && !(el.maxLength > 0 && el.maxLength <= 2);
-  }
-
-  function worthShowing(reply, kind) {
-    // Closed, locked or not connected yet: a click on the button sees to it.
-    if (reply.error) return ["locked", "not_running", "not_paired"].includes(reply.error);
-    return reply.items.length > 0;
   }
 
   let focusToken = 0;
@@ -629,7 +400,7 @@
       if (!connected()) return retire();
       const el = event.composedPath?.()[0] || event.target;
       // Back from Keycove's window to the same field: the menu, or the wait for it, stays.
-      if (el === field && (waiting || menu.style.display === "block")) return;
+      if (el === field && menu) return;
       const kind = roleOf(el);
       const token = ++focusToken;
       if (!kind || !roomy(el)) {
@@ -639,17 +410,16 @@
       const makesPassword = kind === "new-password" || (kind === "login" && el.type === "password" && passwordFields(el.form || document).length > 1);
       if (!makesPassword) {
         hideAll();
-        const reply = await whatIsKnown(kind);
-        if (token !== focusToken || retired) return;
-        if (!worthShowing(reply, kind)) return;
+        const show = await worthShowing(kind);
+        if (token !== focusToken || retired || !show) return;
       }
+      closeMenu();
       field = el;
       role = kind;
       mount();
       place();
       button.style.display = "grid";
       track();
-      menu.style.display = "none";
     },
     true,
   );
@@ -657,10 +427,7 @@
     "mousedown",
     (event) => {
       if (event.composedPath().includes(host)) return;
-      if (event.target !== field) {
-        endTurn();
-        menu.style.display = "none";
-      }
+      if (event.target !== field) closeMenu();
     },
     true,
   );
@@ -1024,7 +791,7 @@
         field = target;
         role = roleOf(target);
         track();
-        openMenu(true);
+        openMenu();
       }
     }
     respond({ ok: true });
