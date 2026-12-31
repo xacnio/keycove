@@ -4227,7 +4227,7 @@ dependencies = [
 
 [[package]]
 name = "keycove"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "base64 0.22.1",
  "block",
@@ -4369,7 +4369,7 @@ dependencies = [
 
 [[package]]
 name = "keycove-host"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "keycove-bridge",
  "keycove-i18n",
