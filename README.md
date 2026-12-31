@@ -30,20 +30,22 @@ Each platform has its own releases (`desktop-v…`, `android-v…`, `extension-v
 | **macOS** 13 or later | One dmg for Apple silicon and Intel: the newest [desktop release](https://github.com/xacnio/keycove/releases/latest) |
 | **Linux** | .deb, .rpm and .tar.gz, x86_64 and aarch64: the newest [desktop release](https://github.com/xacnio/keycove/releases/latest) |
 | **Android** 8 or later | Apks for phones (arm64-v8a), Chromebooks (x86_64) and Wear OS: the newest [android release](https://github.com/xacnio/keycove/releases?q=android-v&expanded=true) |
+| **iPhone, iPad** and Apple Watch | [App Store](https://apps.apple.com/us/app/keycove/id6848908166) |
+| **Firefox** | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/keycove/) (needs the desktop app) |
 | **Chrome, Edge, Brave, Opera** and other Chromium browsers | [Chrome Web Store](https://chromewebstore.google.com/detail/gipdfhcecibdpdohkjchbhdhjnpcdppn) (needs the desktop app) |
 
 [keycove.xacnio.dev](https://keycove.xacnio.dev/#download) links the right file for your system directly.
 
 <p>
+  <a href="https://apps.apple.com/us/app/keycove/id6848908166"><img src="design/badges/app-store.svg" height="40" alt="Download on the App Store"></a>
+  &nbsp;
   <img src="design/badges/microsoft-store.svg" height="40" alt="Get it from Microsoft (coming soon)">
   &nbsp;
   <img src="design/badges/google-play.png" height="40" alt="Get it on Google Play (coming soon)">
-  &nbsp;
-  <img src="design/badges/app-store.svg" height="40" alt="Download on the App Store (coming soon)">
 </p>
 
-The Microsoft Store, Google Play and the App Store (iPhone, iPad, Apple Watch) are coming soon. Every file is in
-[Releases](https://github.com/xacnio/keycove/releases), with `SHA256SUMS.txt`.
+The iPhone, iPad and Apple Watch app is on the App Store. The Microsoft Store and Google Play are coming soon.
+Every file is in [Releases](https://github.com/xacnio/keycove/releases), with `SHA256SUMS.txt`.
 
 * The builds are not code-signed yet (updates carry Keycove's own signature, checked before they install). On
   Windows, SmartScreen may say "Windows protected your PC": choose *More info* › *Run anyway*. On macOS, if it
