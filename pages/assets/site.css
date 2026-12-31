@@ -121,7 +121,6 @@ header .btn { height: 42px; padding: 0 18px; font-size: 14px; }
 .platforms svg { width: 15px; height: 15px; fill: currentColor; opacity: .85; }
 .platforms svg.line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .platforms .free { color: var(--text); font-weight: 600; padding-right: 18px; border-right: 1px solid rgba(255,255,255,.14); }
-.platforms .next { color: var(--faint); }
 h1 {
   margin: 0; font-weight: 600; letter-spacing: -.035em; line-height: 1.04;
   font-size: clamp(44px, 7.2vw, 84px); text-wrap: balance;

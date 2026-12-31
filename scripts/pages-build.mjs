@@ -20,7 +20,7 @@ const out = process.argv[2] ?? "_site";
 const repo = process.env.GITHUB_REPOSITORY ?? "xacnio/keycove";
 const PLATFORMS = ["desktop", "android", "extension", "ios"];
 /** The ones people can get now; changelog/ says "Coming soon" for the rest (as the cards in pages/index.html do). */
-const AVAILABLE = ["ios"];
+const AVAILABLE = ["ios", "desktop", "android", "extension"];
 const APP_STORE = "https://apps.apple.com/us/app/keycove/id6848908166";
 /** Every published release, newest first. */
 let published = [];
