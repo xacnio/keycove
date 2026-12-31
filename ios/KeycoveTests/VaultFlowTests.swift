@@ -124,7 +124,8 @@ final class VaultFlowTests: XCTestCase {
         let cardFull = try KeycoveCore.itemFull(id: cardId)
         XCTAssertEqual(cardFull.input.card.number.filter(\.isNumber), "4111111111111111")
         XCTAssertEqual(cardFull.card?.luhnValid, true)
-        XCTAssertEqual(cardFull.item.card?.network, "visa")
+        XCTAssertEqual(cardFull.item.card?.network, "Visa")
+        XCTAssertEqual(cardFull.item.card?.networkKey, "visa")
 
         // Matching for autofill.
         XCTAssertEqual(try KeycoveCore.findLogins(webDomain: "github.com", packageName: nil).map(\.id), [loginId])
@@ -265,7 +266,8 @@ final class VaultFlowTests: XCTestCase {
         let good = KeycoveCore.cardInfo(number: "4111111111111111", title: "")
         XCTAssertTrue(good.luhnValid)
         XCTAssertTrue(good.complete)
-        XCTAssertEqual(good.network, "visa")
+        XCTAssertEqual(good.network, "Visa")
+        XCTAssertEqual(good.networkKey, "visa")
         XCTAssertEqual(good.formatted, "4111 1111 1111 1111")
         XCTAssertTrue(good.masked.hasSuffix("1111"))
 
