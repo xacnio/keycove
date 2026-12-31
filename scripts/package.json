@@ -3,7 +3,6 @@
   "private": true,
   "description": "What scripts/pages-build.mjs minifies the site with. package-lock.json fixes the versions; CI installs with npm ci --ignore-scripts.",
   "dependencies": {
-    "esbuild": "^0.25.0",
-    "html-minifier-terser": "^7.2.0"
+    "esbuild": "^0.25.0"
   }
 }

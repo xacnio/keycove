@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Alperen Çetin (xacnio)
 // SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 
-// Copies pages/ to <out> with HTML, CSS and JS minified, keeping each file's copyright header.
+// Copies pages/ to <out> with CSS and JS minified and HTML tidied, keeping each file's copyright header.
 //
 // It also reads the repository's releases (GITHUB_TOKEN, GITHUB_REPOSITORY): each platform has its own,
 // tagged <platform>-v<version>. The newest published one of each becomes <out>/updates/<platform>.json,
@@ -14,7 +14,6 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, extname, join } from "node:path";
 import { transform } from "esbuild";
-import { minify } from "html-minifier-terser";
 
 const source = "pages";
 const out = process.argv[2] ?? "_site";
@@ -182,19 +181,22 @@ async function files(dir) {
   return nested.flat();
 }
 
+/** The site's own HTML without its comments and indentation, except inside elements where they count. */
+function tidy(html) {
+  return html
+    .split(/(<(?:pre|textarea|script|style)\b[\s\S]*?<\/(?:pre|textarea|script|style)>)/)
+    .map((part, i) => i % 2 ? part : part
+      .replace(/<!--(?![^>]*Copyright)[\s\S]*?-->/g, "")
+      .replace(/\s*\n\s*/g, "\n"))
+    .join("");
+}
+
 async function build(path, found) {
   const type = extname(path);
   const text = await readFile(path, "utf8");
   if (type === ".html") {
     const filled = text.replace(/<!-- changelog:(\w+) -->/g, (_, platform) => changelog(platform));
-    return minify(links(filled, found), {
-      collapseWhitespace: true,
-      conservativeCollapse: true,
-      removeComments: true,
-      ignoreCustomComments: [/Copyright/],
-      minifyCSS: true,
-      minifyJS: true,
-    });
+    return tidy(links(filled, found));
   }
   const header = text.match(HEADERS[type])?.[0] ?? "";
   const { code } = await transform(text, { loader: type.slice(1), minify: true, legalComments: "none" });
