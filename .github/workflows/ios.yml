@@ -30,7 +30,8 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: macos-15
+    # Xcode 26: Credential Exchange import needs the iOS 26 SDK.
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
