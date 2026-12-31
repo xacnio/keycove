@@ -116,6 +116,8 @@ pub struct Launch {
 /// Claims the per-user single instance. `None` after asking the running copy to show itself.
 pub fn claim() -> Option<Launch> {
     let hidden = std::env::args_os().any(|argument| argument == BACKGROUND_ARGUMENT);
+    #[cfg(windows)]
+    let hidden = hidden || crate::startup_task::started_this();
     let renewals = std::env::args_os().any(|argument| argument == RENEWALS_ARGUMENT);
     let (sender, commands) = unbounded();
     #[cfg(debug_assertions)]

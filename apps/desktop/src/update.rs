@@ -132,16 +132,7 @@ fn override_url() -> Option<String> {
 /// Runs from an MSIX package (the Microsoft Store).
 fn store_package() -> bool {
     #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
-        }
-        const APPMODEL_ERROR_NO_PACKAGE: i32 = 15700;
-        let mut length = 0u32;
-        // SAFETY: with a null buffer the call only reports the length it needs.
-        unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
-    }
+    return crate::platform::package_family().is_some();
     #[cfg(not(windows))]
     false
 }

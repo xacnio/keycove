@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 Alperen Çetin (xacnio)
+     SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0 -->
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+    xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+    xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+    xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap uap5 uap10 desktop desktop6 rescap">
+
+    <Identity
+        Name="Alperenetin.Keycove"
+        Publisher="CN=AB590003-9108-4489-A869-366AA4C19104"
+        Version="{{VERSION}}"
+        ProcessorArchitecture="{{ARCH}}" />
+
+    <Properties>
+        <DisplayName>Keycove</DisplayName>
+        <PublisherDisplayName>xacnio</PublisherDisplayName>
+        <Description>Password manager and authenticator without a server</Description>
+        <Logo>Assets\StoreLogo.png</Logo>
+        <!-- Browsers read the extension's host from HKCU and %APPDATA%\Keycove, so writes there must be real ones. -->
+        <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+        <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+        <uap10:PackageIntegrity>
+            <uap10:Content Enforcement="on" />
+        </uap10:PackageIntegrity>
+    </Properties>
+
+    <Resources>
+        <Resource Language="en-us" />
+        <Resource Language="tr-tr" />
+    </Resources>
+
+    <!-- 19041 is the first Windows that knows the two virtualization settings. -->
+    <Dependencies>
+        <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    </Dependencies>
+
+    <Capabilities>
+        <rescap:Capability Name="runFullTrust" />
+        <rescap:Capability Name="unvirtualizedResources" />
+    </Capabilities>
+
+    <Applications>
+        <Application Id="KEYCOVE" Executable="keycove.exe" EntryPoint="Windows.FullTrustApplication">
+            <uap:VisualElements
+                DisplayName="Keycove"
+                Description="Password manager and authenticator without a server"
+                BackgroundColor="transparent"
+                Square150x150Logo="Assets\Square150x150Logo.png"
+                Square44x44Logo="Assets\Square44x44Logo.png">
+                <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square310x310Logo="Assets\Square310x310Logo.png" Square71x71Logo="Assets\Square71x71Logo.png" />
+            </uap:VisualElements>
+            <Extensions>
+                <!-- "Start with Windows", off until switched on in Keycove: startup_task.rs. -->
+                <desktop:Extension Category="windows.startupTask" Executable="keycove.exe" EntryPoint="Windows.FullTrustApplication">
+                    <desktop:StartupTask TaskId="KeycoveStartup" Enabled="false" DisplayName="Keycove" />
+                </desktop:Extension>
+                <!-- Browsers start the host, and Windows lets them only when it's named here (an application of its own
+                     would need AppListEntry="none", which the Store refuses). The alias also keeps its path when an
+                     update moves the package: platform::lasting_path. -->
+                <uap5:Extension Category="windows.appExecutionAlias" Executable="keycove-host.exe" EntryPoint="Windows.FullTrustApplication">
+                    <uap5:AppExecutionAlias>
+                        <uap5:ExecutionAlias Alias="keycove-host.exe" />
+                    </uap5:AppExecutionAlias>
+                </uap5:Extension>
+            </Extensions>
+        </Application>
+    </Applications>
+</Package>

@@ -164,6 +164,7 @@ pub(crate) const ENTRIES: &[(&str, &str)] = &[
     ("Registry: {key}", "kayıt defteri: {key}"),
     ("Start with Windows is disabled in development builds", "Geliştirme sürümünde Windows ile başlatma kapalı"),
     ("Couldn’t find the app path", "Uygulamanın yolu bulunamadı"),
+    ("Change this in Windows Settings › Apps › Startup", "Bunu Windows Ayarları › Uygulamalar › Başlangıç’tan değiştir"),
     ("Couldn’t save the startup entry: {error}", "Başlangıç kaydı yazılamadı: {error}"),
     ("Keycove quick search", "Keycove hızlı arama"),
     ("Search sites, users, apps…", "Ara: site, kullanıcı, uygulama…"),

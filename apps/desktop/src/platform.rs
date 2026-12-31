@@ -1002,6 +1002,36 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
 const RUN_VALUE: &str = "Keycove";
 
+/// The family name of the MSIX package (the Microsoft Store) this copy runs from.
+#[cfg(windows)]
+pub fn package_family() -> Option<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentPackageFamilyName(length: *mut u32, name: *mut u16) -> i32;
+    }
+    let mut name = [0u16; 128];
+    let mut length = name.len() as u32;
+    // SAFETY: the buffer holds `length` units; family names have at most 64 and a NUL.
+    let status = unsafe { GetCurrentPackageFamilyName(&mut length, name.as_mut_ptr()) };
+    (status == 0).then(|| String::from_utf16_lossy(&name[..(length as usize).saturating_sub(1)]))
+}
+
+/// Where browsers should look for `exe`, a program beside this one. A Store package's folder changes
+/// with every update; its execution alias (scripts/msix) stays.
+#[cfg(windows)]
+pub fn lasting_path(exe: std::path::PathBuf) -> std::path::PathBuf {
+    let alias = || execution_alias(&dirs::data_local_dir()?, &package_family()?, &exe);
+    alias().unwrap_or(exe)
+}
+
+/// `None` when the alias is switched off in Windows' settings.
+#[cfg(windows)]
+fn execution_alias(local: &std::path::Path, family: &str, exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let alias = local.join(r"Microsoft\WindowsApps").join(family).join(exe.file_name()?);
+    // Aliases can't be opened as files, so `exists` would miss them.
+    alias.symlink_metadata().is_ok().then_some(alias)
+}
+
 /// Sign-in command: this executable, hidden in the tray.
 #[cfg(windows)]
 fn autostart_command() -> Option<String> {
@@ -1113,7 +1143,7 @@ pub fn autostart_enabled() -> bool {
         return false;
     }
     #[cfg(windows)]
-    return read_run_value().is_some();
+    return if package_family().is_some() { crate::startup_task::enabled() } else { read_run_value().is_some() };
     #[cfg(not(windows))]
     autostart_file().is_some_and(|file| file.exists())
 }
@@ -1174,6 +1204,9 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     {
         use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
         use windows::core::HSTRING;
+        if package_family().is_some() {
+            return crate::startup_task::set(on);
+        }
         let (key, name) = (HSTRING::from(RUN_KEY), HSTRING::from(RUN_VALUE));
         if !on {
             // SAFETY: valid strings. A missing value already means off.
@@ -1214,6 +1247,15 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
 
 /// Points the sign-in entry at this copy after the folder moved.
 pub fn refresh_autostart() {
+    // The first Store version wrote a Run entry too. An installed copy's entry stays.
+    #[cfg(all(windows, not(debug_assertions)))]
+    if let Some(family) = package_family() {
+        let folder = format!(r"\WindowsApps\{}_", family.split('_').next().unwrap_or_default());
+        if read_run_value().is_some_and(|current| current.contains(&folder)) && crate::startup_task::set(true).is_ok() {
+            remove_registry_value(RUN_KEY, RUN_VALUE);
+        }
+        return;
+    }
     #[cfg(all(windows, not(debug_assertions)))]
     if let (Some(current), Some(wanted)) = (read_run_value(), autostart_command())
         && current != wanted
@@ -2288,6 +2330,21 @@ mod tests {
         // 500 px across: 10 px margins instead of 20.
         assert_eq!(spot([0., 0., 500., 360.], 1., SIZE, (1., 1.), MARGIN), [10., 10., 480., 340.]);
         assert_eq!(spot([100., 50., 300., 200.], 1., SIZE, (1., 1.), MARGIN)[..2], [100., 50.]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_store_package_is_named_by_its_alias() {
+        let local = std::env::temp_dir().join(format!("keycove-alias-{}", std::process::id()));
+        let exe = std::path::Path::new(r"C:\Program Files\WindowsApps\Keycove_1.1.2.0_x64__id\keycove-host.exe");
+        assert_eq!(execution_alias(&local, "Keycove_id", exe), None);
+        let folder = local.join(r"Microsoft\WindowsApps\Keycove_id");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("keycove-host.exe"), "").unwrap();
+        assert_eq!(execution_alias(&local, "Keycove_id", exe), Some(folder.join("keycove-host.exe")));
+        std::fs::remove_dir_all(&local).unwrap();
+        // The tests run from no package.
+        assert_eq!(lasting_path(exe.to_owned()), exe);
     }
 
     #[test]

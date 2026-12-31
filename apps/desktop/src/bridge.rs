@@ -245,6 +245,8 @@ pub fn register_native_host() -> Result<(), String> {
     if !host.exists() {
         return Err(tr!("{path} not found", path = host.display()));
     }
+    #[cfg(windows)]
+    let host = crate::platform::lasting_path(host);
     let manifest = serde_json::json!({
         "name": HOST_NAME,
         "description": "Keycove",

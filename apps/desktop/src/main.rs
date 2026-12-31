@@ -37,6 +37,8 @@ mod program_icon;
 mod site_icon;
 mod slider;
 mod ssh_agent;
+#[cfg(windows)]
+mod startup_task;
 mod store;
 mod symbols;
 mod tag_icons;
