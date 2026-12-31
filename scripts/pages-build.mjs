@@ -42,8 +42,9 @@ async function releases() {
     console.warn(`no releases: ${error.message}`);
     return {};
   }
-  // Editing a release can move it in GitHub's own order.
-  published = list.filter((r) => !r.draft).sort((a, b) => b.published_at.localeCompare(a.published_at));
+  // Editing a release can move it in GitHub's own order. `created_at` is the date of the tagged commit:
+  // `published_at` changes when a release is made again.
+  published = list.filter((r) => !r.draft).sort((a, b) => b.created_at.localeCompare(a.published_at));
   const found = {};
   for (const platform of PLATFORMS) {
     const release = published.find((r) => !r.prerelease && r.tag_name.startsWith(`${platform}-v`));
@@ -114,7 +115,7 @@ function changelog(platform) {
   return releases
     .map((release) => {
       const version = release.tag_name.slice(`${platform}-v`.length);
-      const date = new Date(release.published_at);
+      const date = new Date(release.created_at);
       const when = date.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
       return `<article class="release glass" id="${escape(platform)}-${escape(version)}">
   <div class="release-head">
@@ -131,7 +132,7 @@ function changelog(platform) {
 function badge(release, latest) {
   // An older pre-release never reached the store: a later version did.
   if (release.prerelease) {
-    const passed = latest && release.published_at < latest.published_at;
+    const passed = latest && release.created_at < latest.created_at;
     return passed ? "" : '<span class="latest soon">Coming soon</span>';
   }
   return release === latest ? '<span class="latest">Latest</span>' : "";
@@ -205,7 +206,7 @@ const found = await releases();
 await mkdir(join(out, "updates"), { recursive: true });
 for (const [platform, { release, notes, manifest }] of Object.entries(found)) {
   if (!manifest) continue;
-  const update = { ...manifest, notes, published: release.published_at, page: release.html_url };
+  const update = { ...manifest, notes, published: release.created_at, page: release.html_url };
   await writeFile(join(out, "updates", `${platform}.json`), JSON.stringify(update, null, 2) + "\n");
   console.log(`updates/${platform}.json: ${release.tag_name}`);
 }
