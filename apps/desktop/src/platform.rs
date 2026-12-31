@@ -819,7 +819,7 @@ pub fn request_close(window: &mut Window) {
     window.remove_window();
 }
 
-/// Sets the chosen app icon: the window's on Windows (small and large, at its DPI), the dock's on macOS,
+/// Sets the chosen app icon: the window's (small and large, at its DPI) and the shortcuts' on Windows, the dock's on macOS,
 /// the launcher's on Linux.
 pub fn set_window_icon(window: &Window) {
     #[cfg(windows)]
@@ -853,6 +853,7 @@ pub fn set_window_icon(window: &Window) {
                 SendMessageW(hwnd, WM_SETICON, WPARAM(kind as usize), LPARAM(icon.0 as isize));
             }
         }
+        crate::shortcuts::follow_app_icon(hwnd.0 as isize);
     }
     #[cfg(target_os = "macos")]
     set_dock_icon();

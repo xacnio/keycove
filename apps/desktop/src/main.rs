@@ -32,6 +32,8 @@ mod rollback;
 mod secure_input;
 mod settled;
 mod shell;
+#[cfg(windows)]
+mod shortcuts;
 mod sign_in_link;
 mod program_icon;
 mod site_icon;
