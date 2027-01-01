@@ -5,6 +5,8 @@ name: ios check
 on:
   workflow_dispatch:
   push:
+    # Without this, every release tag starts it too: path filters don't apply to tags.
+    branches: ["**"]
     paths:
       - "ios/**"
       - "crates/**"
