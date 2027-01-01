@@ -667,14 +667,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
-// Ctrl+Shift+L: fill the only match, or open the menu on the focused field.
+// Ctrl+Shift+F: fill the only match, or open the menu on the login field. The menu also starts a closed Keycove
+// and has a locked one unlocked. Not Ctrl+Shift+L: Chrome and Edge took it, and then assign it to no extension.
 chrome.commands.onCommand.addListener(async (command) => {
   if (command !== "fill") return;
   const tab = await activeTab();
   if (!tab || !isWeb(tab.url)) return;
   const reply = await call({ type: "list", url: tab.url });
-  if (reply.type !== "logins") return;
-  if (reply.items.length === 1) {
+  if (reply.type === "logins" && reply.items.length === 1) {
     fillTab(tab.id, tab.url, reply.items[0].id);
   } else {
     shortcutUsed = { tabId: tab.id, at: Date.now() };

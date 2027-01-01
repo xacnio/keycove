@@ -413,16 +413,32 @@
         const show = await worthShowing(kind);
         if (token !== focusToken || retired || !show) return;
       }
-      closeMenu();
-      field = el;
-      role = kind;
-      mount();
-      place();
-      button.style.display = "grid";
-      track();
+      showButton(el, kind);
     },
     true,
   );
+
+  function showButton(el, kind) {
+    closeMenu();
+    field = el;
+    role = kind;
+    mount();
+    place();
+    button.style.display = roomy(el) ? "grid" : "none";
+    track();
+  }
+
+  /** Where the keyboard shortcut opens the menu: the focused field, or else the page's login or code field. */
+  function shortcutField() {
+    const active = document.activeElement;
+    if (roleOf(active)) return active;
+    // Each frame gets the shortcut. One that isn't focused must not take it from the one that is.
+    if (window !== top || active instanceof HTMLIFrameElement) return null;
+    const password = passwordFields()[0];
+    const found = [password && usernameFor(password), password, usernameFor(null), ...document.querySelectorAll("input")];
+    return found.find((el) => el && roleOf(el)) || null;
+  }
+
   document.addEventListener(
     "mousedown",
     (event) => {
@@ -786,11 +802,12 @@
         });
       }
     } else if (message.op === "openMenu") {
-      const target = document.activeElement;
-      if (roleOf(target)) {
-        field = target;
-        role = roleOf(target);
-        track();
+      const target = shortcutField();
+      if (target) {
+        target.focus();
+        // The focus itself would show only the button, and close the menu doing so.
+        focusToken++;
+        showButton(target, roleOf(target));
         openMenu();
       }
     }
